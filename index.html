@@ -106,9 +106,9 @@ code{font-size:.85em;background:var(--bg);padding:1px 5px;border-radius:5px}
 </div>
 
 <div id="manager" hidden>
-  <h2>Manager · best card per category</h2>
+  <h2>Manager · preferred card on a tie</h2>
   <div class="panel">
-    <p class="hint" style="margin:0">"Auto" uses the highest rate from Cards.</p>
+    <p class="hint" style="margin:0">The highest rate always wins. If two cards tie, the one picked here shows first.</p>
     <div id="overrides" class="grid even"></div>
   </div>
 
@@ -164,15 +164,14 @@ function parseCards(text){
   }));
 }
 // Rate keys that aren't categories are merchants ("walmart 5") and beat the card's category rate there.
-// The manager's pinned card for the category wins unless another card has a higher merchant rate.
+// Highest rate always wins; the manager's preferred card for the category only settles ties.
 function rank(cards, cat, best = {}, store = ''){
   const scored = cards.map(c => {
     const m = Object.keys(c.rates).find(k => !CATS.includes(k) && startsWord(store, k));
     return {...c, merchant: !!m, rate: m ? c.rates[m] : c.rates[cat] ?? c.rates.other ?? 1};
   });
-  const pin = scored.find(c => c.name === best[cat]);
-  const top = pin && !scored.some(c => c.merchant && c.rate > pin.rate) ? pin.name : null;
-  return scored.sort((a, b) => (b.name === top) - (a.name === top) || b.rate - a.rate || b.merchant - a.merchant);
+  const pref = c => c.name === best[cat];
+  return scored.sort((a, b) => b.rate - a.rate || pref(b) - pref(a) || b.merchant - a.merchant);
 }
 function meters(lat1, lon1, lat2, lon2){
   const r = Math.PI/180, x = (lon2-lon1)*r*Math.cos((lat1+lat2)/2*r), y = (lat2-lat1)*r;
@@ -312,11 +311,12 @@ if (location.hash === '#test') {
   const r = rank(parseCards('A | gas 5, other 1\nB | other 2'), 'gas');
   console.assert(r[0].name === 'A' && r[0].rate === 5);
   console.assert(rank(parseCards('A | gas 5, other 1\nB | other 2'), 'dining')[0].name === 'B');
-  console.assert(rank(parseCards('A | gas 5, other 1\nB | other 2'), 'gas', {gas:'B'})[0].name === 'B');
+  console.assert(rank(parseCards('A | gas 5, other 1\nB | other 2'), 'gas', {gas:'B'})[0].name === 'A');  // preference never beats a higher rate
+  console.assert(rank(parseCards('A | gas 5\nB | gas 5'), 'gas', {gas:'B'})[0].name === 'B');  // but settles ties
   const M = parseCards('Amex | grocery 4, other 1\nFlex | walmart 5, other 1\nDbl | other 2');
   console.assert(rank(M, 'grocery', {}, 'Walmart Supercenter')[0].name === 'Flex');
   console.assert(rank(M, 'grocery', {grocery:'Amex'}, 'Walmart Supercenter')[0].name === 'Flex');
-  console.assert(rank(M, 'grocery', {grocery:'Dbl'}, 'Kroger')[0].name === 'Dbl');
+  console.assert(rank(M, 'grocery', {grocery:'Dbl'}, 'Kroger')[0].name === 'Amex');
   console.assert(rank(M, 'grocery', {}, 'Walmartian Deli')[0].name === 'Amex');
   console.assert(rank(parseCards('Flex | grocery 5\nAmazon | whole foods 5'), 'grocery', {}, 'Whole Foods Market')[0].name === 'Amazon');
   const L = parseCards('A | other 1 | https://x.test/a.png\nB | other 1 | #b8925a\nC | other 1 | javascript:alert(1)');
