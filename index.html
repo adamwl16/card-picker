@@ -130,6 +130,7 @@ code{font-size:.85em;background:var(--bg);padding:1px 5px;border-radius:5px}
     <p id="pubStatus" class="status"></p>
   </div>
 </div>
+<p id="updated" class="hint" style="text-align:center;margin-top:28px"></p>
 </main>
 
 <script>
@@ -197,10 +198,14 @@ function renderOverrides(){
 $('overrides').onchange = e => { best[e.target.dataset.cat] = e.target.value; render(); };
 $('cards').oninput = () => { renderOverrides(); render(); };
 
+function showUpdated(iso){
+  $('updated').textContent = iso ? 'Card settings last changed ' + new Date(iso).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '';
+}
+
 async function load(){
   try {
     const cfg = await (await fetch('cards.json', {cache: 'no-store'})).json();
-    $('cards').value = cfg.cards; best = cfg.best || {};
+    $('cards').value = cfg.cards; best = cfg.best || {}; showUpdated(cfg.updated);
   } catch (e) { $('status').textContent = 'Could not load cards: ' + e.message; }
   renderOverrides(); render();
 }
@@ -215,11 +220,13 @@ $('publish').onclick = async () => {
   try {
     const cur = await fetch(api, {headers, cache: 'no-store'});
     if (!cur.ok) throw new Error('read ' + cur.status);
-    const json = JSON.stringify({cards: $('cards').value.trim(), best}, null, 2) + '\n';
+    const updated = new Date().toISOString();
+    const json = JSON.stringify({cards: $('cards').value.trim(), best, updated}, null, 2) + '\n';
     const put = await fetch(api, {method: 'PUT', headers, body: JSON.stringify({
       message: 'Update cards', sha: (await cur.json()).sha,
       content: btoa(String.fromCharCode(...new TextEncoder().encode(json)))})});
     if (!put.ok) throw new Error('write ' + put.status + ' ' + (await put.json()).message);
+    showUpdated(updated);
     say('Published. Everyone sees it within ~1 minute.');
   } catch (e) { say('Publish failed: ' + e.message); }
 };
