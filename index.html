@@ -74,6 +74,7 @@ textarea{min-height:170px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monos
 .list li div{display:flex;flex-direction:column;min-width:0}
 .list span{font-size:.9rem;line-height:1.2;overflow-wrap:anywhere}
 .list b{color:var(--muted);font-weight:600;font-size:.85rem}
+.offer+.offer{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 details summary{font-weight:600;cursor:pointer}
 .hint{font-size:.85rem;color:var(--muted)}
 code{font-size:.85em;background:var(--bg);padding:1px 5px;border-radius:5px}
@@ -92,6 +93,11 @@ code{font-size:.85em;background:var(--bg);padding:1px 5px;border-radius:5px}
   <span class="hint">Tap card to open Wallet</span>
 </div>
 
+<div id="offers" hidden>
+  <h2>Your activated offers</h2>
+  <div id="offerList" class="panel"></div>
+</div>
+
 <h2 class="plain">Not right? Choose somewhere close by or a different category</h2>
 <div class="panel locate-panel">
   <div class="grid">
@@ -104,6 +110,13 @@ code{font-size:.85em;background:var(--bg);padding:1px 5px;border-radius:5px}
 <ul id="ranked" class="list panel"></ul>
 <p id="hiddenNote" class="status"></p>
 </div>
+
+<details class="panel" style="margin-top:28px">
+  <summary>Offer settings</summary>
+  <label>offer.love API key (stays on this device)
+    <input id="olKey" type="password" autocomplete="off"></label>
+  <p class="hint">Get a free key at <a href="https://offer.love/myoffers" target="_blank" rel="noopener">offer.love/myoffers</a> to see your offers at the store you're in.</p>
+</details>
 
 <div id="manager" hidden>
   <h2>Manager · best card per category</h2>
@@ -180,12 +193,23 @@ function meters(lat1, lon1, lat2, lon2){
   return Math.round(Math.hypot(x, y) * 6371e3);
 }
 
+// offer.love names ("walmart", "dunkindonuts") vs map names ("Walmart Supercenter", "Dunkin'")
+function words(name){
+  return (name||'').toLowerCase().replace(/^the /, '').split(/\s+/).map(w => w.replace(/[^a-z0-9]/g, '')).filter(Boolean);
+}
+function offerMatches(store, o){
+  const w = words(store), full = w.join(''), slug = words(o.domainSld || o.merchant || o.merchantName).join('');
+  if (!full || !slug) return false;
+  // the slug is the first word(s) of the store's name, or the store's name is short for the slug
+  return w.some((_, i) => w.slice(0, i + 1).join('') === slug) || (full.length >= 4 && slug.startsWith(full));
+}
+
 const $ = id => document.getElementById(id);
 const feet = m => Math.round(m * 3.281);
 const esc = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 let best = {}, places = [], store = '', picked = '';
 $('manager').hidden = !new URLSearchParams(location.search).has('manage');
-try { $('token').value = localStorage.getItem('ghToken') || ''; } catch {}
+try { $('token').value = localStorage.getItem('ghToken') || ''; $('olKey').value = localStorage.getItem('olKey') || ''; } catch {}
 $('cat').innerHTML = CATS.map(c => `<option>${c}</option>`).join('');
 $('cat').value = 'other';
 
@@ -238,7 +262,37 @@ function cardArt(c, small, rate){
     + (rate ? `<span class="cc-rate">${rate}x</span>` : '') + '</div>';
 }
 
+// ponytail: cached per page load to spare the 100 calls/day free tier; reload to refresh
+const offerCache = new Map();
+async function myOffers(q, key){
+  const res = await fetch('https://data.offer.love/v1/my-offers?q=' + encodeURIComponent(q), {headers: {'x-api-key': key}});
+  if (res.status === 401) throw new Error('that API key is invalid');
+  if (res.status === 429) throw new Error('daily limit reached');
+  if (!res.ok) throw new Error('error ' + res.status);
+  return (await res.json()).results || [];
+}
+async function showOffers(){
+  const at = store, q = words(at)[0], key = $('olKey').value.trim();
+  $('offers').hidden = true;
+  if (!q || !key) return;
+  const show = html => { $('offerList').innerHTML = html; $('offers').hidden = false; };
+  if (!offerCache.has(q)) offerCache.set(q, myOffers(q, key));
+  let list;
+  try { list = await offerCache.get(q); }
+  catch (e) { offerCache.delete(q); if (at === store) show(`<p class="hint" style="margin:0">Couldn't load offers: ${esc(e.message)}</p>`); return; }
+  if (at !== store) return;  // they picked somewhere else while this was loading
+  const mine = list.filter(o => offerMatches(at, o));
+  if (!mine.length) return;
+  const day = d => d ? ' · expires ' + new Date(d).toLocaleDateString([], {month: 'short', day: 'numeric', timeZone: 'UTC'}) : '';
+  show(mine.map(o => `<div class="offer"><b>${esc(String(o.title || ''))}</b><div class="hint">${esc([o.bank, o.cardNumber].filter(Boolean).join(' '))}${esc(day(o.expiresAt))}</div></div>`).join(''));
+}
+$('olKey').onchange = () => {
+  try { localStorage.setItem('olKey', $('olKey').value.trim()); } catch {}
+  offerCache.clear(); showOffers();
+};
+
 function render(){
+  showOffers();
   const cards = parseCards($('cards').value);
   const [top, ...all] = rank(cards, $('cat').value, best, store);
   // A card earning less than the best "earns this anywhere" rate (e.g. a 2x flat card) can never be the right pick
@@ -328,6 +382,10 @@ if (location.hash === '#test') {
   console.assert(rank(parseCards('Flex | grocery 5\nAmazon | whole foods 5'), 'grocery', {}, 'Whole Foods Market')[0].name === 'Amazon');
   const L = parseCards('A | other 1 | https://x.test/a.png\nB | other 1 | #b8925a\nC | other 1 | javascript:alert(1)');
   console.assert(L[0].img === 'https://x.test/a.png' && L[1].color === '#b8925a' && !L[2].img && !L[2].color);
+  const om = (s, d) => offerMatches(s, {domainSld: d});
+  console.assert(om('Walmart Supercenter', 'walmart') && om('CVS Pharmacy', 'cvs') && om("Trader Joe's", 'traderjoes'));
+  console.assert(om('Whole Foods Market', 'wholefoodsmarket') && om("Dunkin'", 'dunkindonuts') && om('The Home Depot', 'homedepot'));
+  console.assert(!om('Bpx Hardware', 'bp') && !om('Bar', 'barnesandnoble') && !om('Target', 'walmart') && !om('Target', ''));
   console.log('self-check done');
 }
 </script>
